@@ -1,0 +1,598 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isMasterBootstrap() {
+      return isSignedIn() && request.auth.token.email == 'sulaimanmuheeb4@gmail.com';
+    }
+
+    function adminDocExists() {
+      return exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function adminDoc() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isMasterBootstrap() || (isSignedIn() && adminDocExists() && adminDoc().isActive == true);
+    }
+
+    function isSuperAdmin() {
+      return isMasterBootstrap() || (isAdmin() && adminDoc().tier == 'super_admin');
+    }
+
+    function isFleetAdmin() {
+      return isSuperAdmin() || (isAdmin() && adminDoc().tier == 'fleet_ops');
+    }
+
+    function isVerificationAdmin() {
+      return isSuperAdmin() || (isAdmin() && adminDoc().tier == 'verification_officer');
+    }
+
+    function isFinanceAdmin() {
+      return isSuperAdmin() || (isAdmin() && adminDoc().tier == 'finance_auditor');
+    }
+
+    function isApprovedDriver() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/drivers/$(request.auth.uid))
+        && get(/databases/$(database)/documents/drivers/$(request.auth.uid)).data.isApproved == true;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUser(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'role', 'verificationStatus',
+          'onboardingCompleted', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'phone', 'role', 'university',
+          'matricNumber', 'academicLevel', 'campusEmail', 'verificationStatus',
+          'onboardingCompleted', 'emergencyContact', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role in ['student', 'driver']
+        && data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected']
+        && data.onboardingCompleted is bool
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 24))
+        && (!('university' in data) || (data.university is string && data.university.size() <= 120))
+        && (!('matricNumber' in data) || (data.matricNumber is string && data.matricNumber.size() <= 40))
+        && (!('academicLevel' in data) || (data.academicLevel is string && data.academicLevel.size() <= 24))
+        && (!('campusEmail' in data) || (data.campusEmail is string && data.campusEmail.size() <= 160))
+        && (!('emergencyContact' in data) || (data.emergencyContact is string && data.emergencyContact.size() <= 80))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdmin(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'tier', 'grantedBy', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'tier', 'grantedBy', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.tier in ['super_admin', 'fleet_ops', 'verification_officer', 'finance_auditor']
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWallet(data) {
+      return data.keys().hasAll([
+          'userId', 'balanceNgn', 'totalFundedNgn', 'totalSpentNgn', 'currency', 'isFrozen', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'balanceNgn', 'totalFundedNgn', 'totalSpentNgn', 'currency', 'isFrozen', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.balanceNgn is number && data.balanceNgn >= 0 && data.balanceNgn <= 50000000
+        && data.totalFundedNgn is number && data.totalFundedNgn >= 0 && data.totalFundedNgn <= 100000000
+        && data.totalSpentNgn is number && data.totalSpentNgn >= 0 && data.totalSpentNgn <= 100000000
+        && data.currency == 'NGN'
+        && data.isFrozen is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWalletTx(data) {
+      return data.keys().hasAll([
+          'userId', 'type', 'amountNgn', 'reference', 'description', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'type', 'amountNgn', 'reference', 'description', 'rideId', 'status', 'createdAt'
+        ])
+        && isValidId(data.userId)
+        && data.type in ['topup', 'ride_payment', 'split_contribution', 'driver_payout', 'refund']
+        && data.amountNgn is number && data.amountNgn > 0 && data.amountNgn <= 10000000
+        && data.reference is string && data.reference.size() >= 4 && data.reference.size() <= 64
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 200
+        && (!('rideId' in data) || (data.rideId is string && data.rideId.size() <= 128))
+        && data.status in ['completed', 'pending', 'failed']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDriver(data) {
+      return data.keys().hasAll([
+          'userId', 'displayName', 'vehicleType', 'vehicleModel', 'plateNumber',
+          'licenseNumber', 'capacity', 'corridorId', 'isOnline', 'isApproved',
+          'currentLat', 'currentLng', 'rating', 'totalTrips', 'earningsNgn',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'displayName', 'vehicleType', 'vehicleModel', 'plateNumber',
+          'licenseNumber', 'capacity', 'corridorId', 'isOnline', 'isApproved',
+          'currentLat', 'currentLng', 'rating', 'totalTrips', 'earningsNgn',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.vehicleType in ['bus_18', 'shared_sedan', 'luxury_hire']
+        && data.vehicleModel is string && data.vehicleModel.size() >= 2 && data.vehicleModel.size() <= 80
+        && data.plateNumber is string && data.plateNumber.size() >= 4 && data.plateNumber.size() <= 20
+        && data.licenseNumber is string && data.licenseNumber.size() >= 4 && data.licenseNumber.size() <= 40
+        && data.capacity is number && data.capacity >= 1 && data.capacity <= 22
+        && data.corridorId is string && data.corridorId.size() >= 1 && data.corridorId.size() <= 64
+        && data.isOnline is bool
+        && data.isApproved is bool
+        && data.currentLat is number && data.currentLat >= -90 && data.currentLat <= 90
+        && data.currentLng is number && data.currentLng >= -180 && data.currentLng <= 180
+        && data.rating is number && data.rating >= 0 && data.rating <= 5
+        && data.totalTrips is number && data.totalTrips >= 0
+        && data.earningsNgn is number && data.earningsNgn >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoute(data) {
+      return data.keys().hasAll([
+          'code', 'originCampus', 'originCity', 'originLat', 'originLng',
+          'destCampus', 'destCity', 'destLat', 'destLng', 'distanceKm',
+          'estimatedMinutes', 'busFareNgn', 'shareFareNgn', 'luxuryFareNgn',
+          'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'originCampus', 'originCity', 'originLat', 'originLng',
+          'destCampus', 'destCity', 'destLat', 'destLng', 'distanceKm',
+          'estimatedMinutes', 'busFareNgn', 'shareFareNgn', 'luxuryFareNgn',
+          'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.code is string && data.code.size() >= 3 && data.code.size() <= 24
+        && data.originCampus is string && data.originCampus.size() >= 2 && data.originCampus.size() <= 80
+        && data.originCity is string && data.originCity.size() >= 2 && data.originCity.size() <= 60
+        && data.originLat is number && data.originLng is number
+        && data.destCampus is string && data.destCampus.size() >= 2 && data.destCampus.size() <= 80
+        && data.destCity is string && data.destCity.size() >= 2 && data.destCity.size() <= 60
+        && data.destLat is number && data.destLng is number
+        && data.distanceKm is number && data.distanceKm > 0
+        && data.estimatedMinutes is number && data.estimatedMinutes > 0
+        && data.busFareNgn is number && data.busFareNgn >= 500
+        && data.shareFareNgn is number && data.shareFareNgn >= 500
+        && data.luxuryFareNgn is number && data.luxuryFareNgn >= 1000
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRide(data) {
+      return data.keys().hasAll([
+          'riderId', 'riderName', 'riderUniversity', 'riderVerified', 'routeId',
+          'originName', 'destName', 'originLat', 'originLng', 'destLat', 'destLng',
+          'vehicleType', 'seatsBooked', 'fareNgn', 'discountNgn', 'finalFareNgn',
+          'boardingPin', 'paymentMethod', 'paymentStatus', 'status', 'isSplit',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'riderId', 'riderName', 'riderUniversity', 'riderVerified', 'driverId',
+          'driverName', 'vehiclePlate', 'routeId', 'originName', 'destName',
+          'originLat', 'originLng', 'destLat', 'destLng', 'vehicleType',
+          'seatsBooked', 'fareNgn', 'discountNgn', 'finalFareNgn', 'boardingPin',
+          'paymentMethod', 'paymentStatus', 'status', 'driverLat', 'driverLng',
+          'isSplit', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.riderId)
+        && data.riderName is string && data.riderName.size() >= 1 && data.riderName.size() <= 100
+        && data.riderUniversity is string && data.riderUniversity.size() <= 120
+        && data.riderVerified is bool
+        && (!('driverId' in data) || (data.driverId is string && data.driverId.size() <= 128))
+        && (!('driverName' in data) || (data.driverName is string && data.driverName.size() <= 100))
+        && (!('vehiclePlate' in data) || (data.vehiclePlate is string && data.vehiclePlate.size() <= 20))
+        && data.routeId is string && data.routeId.size() >= 1 && data.routeId.size() <= 128
+        && data.originName is string && data.originName.size() >= 2 && data.originName.size() <= 120
+        && data.destName is string && data.destName.size() >= 2 && data.destName.size() <= 120
+        && data.originLat is number && data.originLng is number
+        && data.destLat is number && data.destLng is number
+        && data.vehicleType in ['bus_18', 'shared_sedan', 'luxury_hire']
+        && data.seatsBooked is number && data.seatsBooked >= 1 && data.seatsBooked <= 18
+        && data.fareNgn is number && data.fareNgn >= 0
+        && data.discountNgn is number && data.discountNgn >= 0
+        && data.finalFareNgn is number && data.finalFareNgn >= 0
+        && data.boardingPin is string && data.boardingPin.size() >= 4 && data.boardingPin.size() <= 6
+        && data.paymentMethod in ['wallet', 'split_wallet', 'cash_terminal']
+        && data.paymentStatus in ['paid', 'partial_split', 'pending']
+        && data.status in ['requested', 'accepted', 'en_route', 'in_progress', 'completed', 'cancelled']
+        && (!('driverLat' in data) || (data.driverLat is number && data.driverLat >= -90 && data.driverLat <= 90))
+        && (!('driverLng' in data) || (data.driverLng is number && data.driverLng >= -180 && data.driverLng <= 180))
+        && data.isSplit is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFareSplit(data) {
+      return data.keys().hasAll([
+          'rideId', 'creatorId', 'creatorName', 'participantEmail', 'amountNgn',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'rideId', 'creatorId', 'creatorName', 'participantEmail', 'participantUid',
+          'amountNgn', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.rideId)
+        && isValidId(data.creatorId)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 100
+        && data.participantEmail is string && data.participantEmail.size() >= 3 && data.participantEmail.size() <= 160
+        && (!('participantUid' in data) || (data.participantUid is string && data.participantUid.size() <= 128))
+        && data.amountNgn is number && data.amountNgn > 0 && data.amountNgn <= 5000000
+        && data.status in ['pending', 'paid', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'actorUid', 'actorEmail', 'actorTier', 'action', 'targetId', 'details', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'actorUid', 'actorEmail', 'actorTier', 'action', 'targetId', 'details', 'createdAt'
+        ])
+        && isValidId(data.actorUid)
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160
+        && data.actorTier is string && data.actorTier.size() >= 2 && data.actorTier.size() <= 40
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && data.targetId is string && data.targetId.size() <= 128
+        && data.details is string && data.details.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Users (Strict PII Isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUser(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().verificationStatus in ['unverified', 'pending']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isSignedIn()
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isVerificationAdmin()
+          || (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'phone', 'role', 'university', 'matricNumber',
+              'academicLevel', 'campusEmail', 'verificationStatus',
+              'onboardingCompleted', 'emergencyContact', 'updatedAt'
+            ])
+            && incoming().verificationStatus in ['unverified', 'pending']
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 2. Multi-Tier Admins
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(adminUid)
+        && isSuperAdmin()
+        && isValidAdmin(incoming())
+        && incoming().uid == adminUid
+        && incoming().grantedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(adminUid)
+        && isSuperAdmin()
+        && isValidAdmin(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'tier', 'isActive', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(adminUid) && isSuperAdmin() && adminUid != request.auth.uid;
+    }
+
+    // 3. Wallets
+    match /wallets/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isFinanceAdmin() || isSuperAdmin();
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidWallet(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().isFrozen == false
+        && incoming().balanceNgn == 0
+        && incoming().totalFundedNgn == 0
+        && incoming().totalSpentNgn == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isSignedIn()
+        && isValidWallet(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isFinanceAdmin()
+          || (
+            isOwner(userId)
+            && existing().isFrozen == false
+            && incoming().isFrozen == existing().isFrozen
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'balanceNgn', 'totalFundedNgn', 'totalSpentNgn', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 4. Immutable Wallet Transactions
+    match /wallet_transactions/{txId} {
+      allow get: if isValidId(txId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+
+      allow create: if isValidId(txId)
+        && isSignedIn()
+        && isValidWalletTx(incoming())
+        && (incoming().userId == request.auth.uid || isFinanceAdmin())
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // 5. Drivers (Fleet Dispatch & Live GPS)
+    match /drivers/{driverId} {
+      allow get: if isValidId(driverId) && isSignedIn() && (
+        existing().isApproved == true || existing().userId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().isApproved == true || existing().userId == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isValidId(driverId)
+        && isSignedIn()
+        && isValidDriver(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isFleetAdmin()
+          || (
+            isOwner(driverId)
+            && incoming().userId == request.auth.uid
+            && incoming().isApproved == false
+            && incoming().rating == 5.0
+            && incoming().totalTrips == 0
+            && incoming().earningsNgn == 0
+          )
+        );
+
+      allow update: if isValidId(driverId)
+        && isSignedIn()
+        && isValidDriver(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isFleetAdmin()
+          || (
+            isOwner(driverId)
+            && incoming().isApproved == existing().isApproved
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'vehicleType', 'vehicleModel', 'plateNumber', 'licenseNumber',
+              'capacity', 'corridorId', 'isOnline', 'currentLat', 'currentLng',
+              'totalTrips', 'earningsNgn', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(driverId) && isFleetAdmin();
+    }
+
+    // 6. Interstate Campus Routes
+    match /routes/{routeId} {
+      allow get: if isValidId(routeId) && isSignedIn() && (existing().isActive == true || isAdmin());
+      allow list: if isSignedIn() && (existing().isActive == true || isAdmin());
+
+      allow create: if isValidId(routeId)
+        && isFleetAdmin()
+        && isValidRoute(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(routeId)
+        && isFleetAdmin()
+        && isValidRoute(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(routeId) && isSuperAdmin();
+    }
+
+    // 7. Ride Bookings (With Terminal State Locking)
+    match /rides/{rideId} {
+      allow get: if isValidId(rideId) && isSignedIn() && (
+        existing().riderId == request.auth.uid
+        || existing().driverId == request.auth.uid
+        || (existing().status == 'requested' && isApprovedDriver())
+        || isAdmin()
+      );
+      allow list: if isAdmin() || (isSignedIn() && (
+        existing().riderId == request.auth.uid
+        || existing().driverId == request.auth.uid
+        || (existing().status == 'requested' && isApprovedDriver())
+      ));
+
+      allow create: if isValidId(rideId)
+        && isSignedIn()
+        && isValidRide(incoming())
+        && incoming().riderId == request.auth.uid
+        && incoming().status == 'requested'
+        && exists(/databases/$(database)/documents/routes/$(incoming().routeId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(rideId)
+        && isSignedIn()
+        && isValidRide(incoming())
+        && incoming().riderId == existing().riderId
+        && incoming().routeId == existing().routeId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isFleetAdmin()
+          || (
+            !(existing().status in ['completed', 'cancelled'])
+            && (
+              // Rider cancels or updates payment status
+              (
+                existing().riderId == request.auth.uid
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt'])
+                && incoming().status in ['requested', 'cancelled']
+              )
+              // Approved driver accepts a requested ride
+              || (
+                existing().status == 'requested'
+                && isApprovedDriver()
+                && incoming().driverId == request.auth.uid
+                && incoming().status == 'accepted'
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'driverId', 'driverName', 'vehiclePlate', 'status', 'driverLat', 'driverLng', 'updatedAt'
+                ])
+              )
+              // Assigned driver progresses trip & streams GPS
+              || (
+                existing().driverId == request.auth.uid
+                && incoming().driverId == existing().driverId
+                && incoming().status in ['accepted', 'en_route', 'in_progress', 'completed']
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'driverLat', 'driverLng', 'paymentStatus', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 8. Fare Splits
+    match /fare_splits/{splitId} {
+      allow get: if isValidId(splitId) && isSignedIn() && (
+        existing().creatorId == request.auth.uid
+        || existing().participantUid == request.auth.uid
+        || existing().participantEmail == request.auth.token.email
+        || isAdmin()
+      );
+      allow list: if isAdmin() || (isSignedIn() && (
+        existing().creatorId == request.auth.uid
+        || existing().participantUid == request.auth.uid
+        || existing().participantEmail == request.auth.token.email
+      ));
+
+      allow create: if isValidId(splitId)
+        && isSignedIn()
+        && isValidFareSplit(incoming())
+        && incoming().creatorId == request.auth.uid
+        && incoming().status == 'pending'
+        && exists(/databases/$(database)/documents/rides/$(incoming().rideId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(splitId)
+        && isSignedIn()
+        && isValidFareSplit(incoming())
+        && incoming().rideId == existing().rideId
+        && incoming().creatorId == existing().creatorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isFinanceAdmin()
+          || (
+            existing().status == 'pending'
+            && (
+              existing().participantUid == request.auth.uid
+              || existing().participantEmail == request.auth.token.email
+              || existing().creatorId == request.auth.uid
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantUid', 'status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 9. Immutable Admin Audit Logs
+    match /audit_logs/{logId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isValidId(logId)
+        && isAdmin()
+        && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+  }
+}

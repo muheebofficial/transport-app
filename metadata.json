@@ -1,0 +1,6 @@
+{
+  "name": "CampusRide Nigeria",
+  "description": "Interstate university student transport, ride-sharing, wallet & fare splitting, live GPS tracking, and multi-tier fleet analytics.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

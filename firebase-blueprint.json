@@ -1,0 +1,230 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account and student verification record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "role": { "type": "string", "enum": ["student", "driver"] },
+        "university": { "type": "string", "maxLength": 120 },
+        "matricNumber": { "type": "string", "maxLength": 40 },
+        "academicLevel": { "type": "string", "maxLength": 24 },
+        "campusEmail": { "type": "string", "maxLength": 160 },
+        "verificationStatus": { "type": "string", "enum": ["unverified", "pending", "verified", "rejected"] },
+        "onboardingCompleted": { "type": "boolean" },
+        "emergencyContact": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "verificationStatus", "onboardingCompleted", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Multi-tier RBAC administrator authorization record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "tier": { "type": "string", "enum": ["super_admin", "fleet_ops", "verification_officer", "finance_auditor"] },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "tier", "grantedBy", "isActive", "createdAt", "updatedAt"]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "Integrated Nigerian Naira wallet for secure payments and fare splitting.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "balanceNgn": { "type": "number" },
+        "totalFundedNgn": { "type": "number" },
+        "totalSpentNgn": { "type": "number" },
+        "currency": { "type": "string", "enum": ["NGN"] },
+        "isFrozen": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "balanceNgn", "totalFundedNgn", "totalSpentNgn", "currency", "isFrozen", "createdAt", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Immutable ledger entry for wallet funding, ride charges, splits, and driver payouts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["topup", "ride_payment", "split_contribution", "driver_payout", "refund"] },
+        "amountNgn": { "type": "number" },
+        "reference": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "rideId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["completed", "pending", "failed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "type", "amountNgn", "reference", "description", "status", "createdAt"]
+    },
+    "DriverProfile": {
+      "title": "DriverProfile",
+      "description": "Driver fleet and live GPS state without exposing sensitive PII to passengers.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "vehicleType": { "type": "string", "enum": ["bus_18", "shared_sedan", "luxury_hire"] },
+        "vehicleModel": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "plateNumber": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "licenseNumber": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "capacity": { "type": "number" },
+        "corridorId": { "type": "string", "maxLength": 64 },
+        "isOnline": { "type": "boolean" },
+        "isApproved": { "type": "boolean" },
+        "currentLat": { "type": "number" },
+        "currentLng": { "type": "number" },
+        "rating": { "type": "number" },
+        "totalTrips": { "type": "number" },
+        "earningsNgn": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "vehicleType", "vehicleModel", "plateNumber", "licenseNumber", "capacity", "corridorId", "isOnline", "isApproved", "currentLat", "currentLng", "rating", "totalTrips", "earningsNgn", "createdAt", "updatedAt"]
+    },
+    "InterstateRoute": {
+      "title": "InterstateRoute",
+      "description": "Interstate campus corridor definition and tiered pricing.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "originCampus": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "originCity": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "originLat": { "type": "number" },
+        "originLng": { "type": "number" },
+        "destCampus": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "destCity": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "destLat": { "type": "number" },
+        "destLng": { "type": "number" },
+        "distanceKm": { "type": "number" },
+        "estimatedMinutes": { "type": "number" },
+        "busFareNgn": { "type": "number" },
+        "shareFareNgn": { "type": "number" },
+        "luxuryFareNgn": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "originCampus", "originCity", "originLat", "originLng", "destCampus", "destCity", "destLat", "destLng", "distanceKm", "estimatedMinutes", "busFareNgn", "shareFareNgn", "luxuryFareNgn", "isActive", "createdAt", "updatedAt"]
+    },
+    "RideBooking": {
+      "title": "RideBooking",
+      "description": "Interstate ride booking with live GPS coordinates, boarding PIN, and payment status.",
+      "type": "object",
+      "properties": {
+        "riderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "riderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "riderUniversity": { "type": "string", "maxLength": 120 },
+        "riderVerified": { "type": "boolean" },
+        "driverId": { "type": "string", "maxLength": 128 },
+        "driverName": { "type": "string", "maxLength": 100 },
+        "vehiclePlate": { "type": "string", "maxLength": 20 },
+        "routeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "originName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "destName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "originLat": { "type": "number" },
+        "originLng": { "type": "number" },
+        "destLat": { "type": "number" },
+        "destLng": { "type": "number" },
+        "vehicleType": { "type": "string", "enum": ["bus_18", "shared_sedan", "luxury_hire"] },
+        "seatsBooked": { "type": "number" },
+        "fareNgn": { "type": "number" },
+        "discountNgn": { "type": "number" },
+        "finalFareNgn": { "type": "number" },
+        "boardingPin": { "type": "string", "minLength": 4, "maxLength": 6 },
+        "paymentMethod": { "type": "string", "enum": ["wallet", "split_wallet", "cash_terminal"] },
+        "paymentStatus": { "type": "string", "enum": ["paid", "partial_split", "pending"] },
+        "status": { "type": "string", "enum": ["requested", "accepted", "en_route", "in_progress", "completed", "cancelled"] },
+        "driverLat": { "type": "number" },
+        "driverLng": { "type": "number" },
+        "isSplit": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["riderId", "riderName", "riderUniversity", "riderVerified", "routeId", "originName", "destName", "originLat", "originLng", "destLat", "destLng", "vehicleType", "seatsBooked", "fareNgn", "discountNgn", "finalFareNgn", "boardingPin", "paymentMethod", "paymentStatus", "status", "isSplit", "createdAt", "updatedAt"]
+    },
+    "FareSplit": {
+      "title": "FareSplit",
+      "description": "Shared fare split contribution request linked to a ride.",
+      "type": "object",
+      "properties": {
+        "rideId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "participantEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "participantUid": { "type": "string", "maxLength": 128 },
+        "amountNgn": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "paid", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rideId", "creatorId", "creatorName", "participantEmail", "amountNgn", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable admin action audit trail.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "actorTier": { "type": "string", "maxLength": 40 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "actorTier", "action", "targetId", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private student and driver account records isolated by owner or admin."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Multi-tier RBAC administrator registry."
+    },
+    "/wallets/{userId}": {
+      "schema": { "$ref": "#/entities/Wallet" },
+      "description": "User Naira wallet balances."
+    },
+    "/wallet_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Immutable ledger of wallet transactions."
+    },
+    "/drivers/{driverId}": {
+      "schema": { "$ref": "#/entities/DriverProfile" },
+      "description": "Fleet driver registration, approval, online status, and GPS coordinates."
+    },
+    "/routes/{routeId}": {
+      "schema": { "$ref": "#/entities/InterstateRoute" },
+      "description": "Nigerian interstate university routes and tiered fares."
+    },
+    "/rides/{rideId}": {
+      "schema": { "$ref": "#/entities/RideBooking" },
+      "description": "Active and historical ride bookings with live GPS and boarding PINs."
+    },
+    "/fare_splits/{splitId}": {
+      "schema": { "$ref": "#/entities/FareSplit" },
+      "description": "Peer-to-peer student fare split requests."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable administrative audit logs."
+    }
+  }
+}
