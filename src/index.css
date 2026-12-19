@@ -77,6 +77,13 @@
   animation: heroWordLift 0.72s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+.lenis.lenis-stopped {
+  overflow: hidden;
+}
+
 .animate-ken-burns {
   animation: gentleKenBurns 18s ease-in-out infinite;
   will-change: transform;

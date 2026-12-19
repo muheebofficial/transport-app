@@ -22,6 +22,7 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { SiteFooter, SiteHeader } from './components/SiteChrome';
 import { AppProvider, useApp, type WorkspaceMode } from './context/AppContext';
 import { loadAllBlogPosts, type BlogPost } from './data/editorialContent';
+import { useSmoothScroll } from './hooks/useSmoothScroll';
 import { useSiteRouter } from './lib/router';
 import { buildRouteSeo, usePageSeo } from './lib/seo';
 import { HomePage } from './pages/HomePage';
@@ -118,6 +119,7 @@ function MainShell() {
 
   const { route, navigate } = useSiteRouter();
   usePrefetchLikelyRoutes(route.page === 'home');
+  useSmoothScroll(route.page !== 'portal');
   const [signingIn, setSigningIn] = useState(false);
   const [showOnboardingOverride, setShowOnboardingOverride] = useState(false);
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);

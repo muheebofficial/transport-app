@@ -1,5 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
+import { useParallax } from '../hooks/useParallax';
+
+// Image drifts by up to 7% of the frame height; the layer is oversized by the
+// same amount so the frame edges never show.
+const MEDIA_PARALLAX = 0.07;
 
 interface RevealBlockProps {
   children: React.ReactNode;
@@ -83,21 +88,32 @@ export const StoryMediaFrame: React.FC<StoryMediaFrameProps> = ({
   kenBurns = true,
 }) => {
   const [imgError, setImgError] = useState(false);
+  const layerRef = useRef<HTMLDivElement | null>(null);
+  useParallax(layerRef, MEDIA_PARALLAX);
 
   return (
     <div
       className={`relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-900 ${aspectClass}`}
     >
       {!imgError ? (
-        <img
-          src={src}
-          alt={alt}
-          referrerPolicy="no-referrer"
-          loading="lazy"
-          decoding="async"
-          onError={() => setImgError(true)}
-          className={`h-full w-full object-cover ${kenBurns ? 'animate-ken-burns' : ''}`}
-        />
+        <div
+          ref={layerRef}
+          className="absolute inset-x-0 will-change-transform"
+          style={{
+            top: `-${MEDIA_PARALLAX * 100}%`,
+            bottom: `-${MEDIA_PARALLAX * 100}%`,
+          }}
+        >
+          <img
+            src={src}
+            alt={alt}
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            decoding="async"
+            onError={() => setImgError(true)}
+            className={`h-full w-full object-cover ${kenBurns ? 'animate-ken-burns' : ''}`}
+          />
+        </div>
       ) : (
         <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-slate-800 to-emerald-950 p-6 text-center text-white">
           <ShieldCheck className="h-8 w-8 text-emerald-400" />
