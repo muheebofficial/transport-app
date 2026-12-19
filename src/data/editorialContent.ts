@@ -1,10 +1,10 @@
 import { MEDIA_ASSETS } from './nigerianRoutes';
 
 export const STORY_MEDIA = {
-  safetyHighway: '/src/assets/images/story_safety_highway_1797472726084.jpg',
-  luxuryInterior: '/src/assets/images/story_luxury_interior_1797472724198.jpg',
-  securityBoarding: '/src/assets/images/story_security_boarding_1797472725018.jpg',
-  blogCorridor: '/src/assets/images/blog_campus_corridor_1797472725058.jpg',
+  safetyHighway: '/src/assets/images/story_safety_highway_1797472726084.webp',
+  luxuryInterior: '/src/assets/images/story_luxury_interior_1797472724198.webp',
+  securityBoarding: '/src/assets/images/story_security_boarding_1797472725018.webp',
+  blogCorridor: '/src/assets/images/blog_campus_corridor_1797472725058.webp',
 } as const;
 
 export type BlogCategory =

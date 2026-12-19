@@ -129,6 +129,8 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
                       src={tier.image}
                       alt={tier.label}
                       referrerPolicy="no-referrer"
+                      loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover"
                     />
                   </div>

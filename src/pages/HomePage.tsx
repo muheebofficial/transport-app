@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -20,7 +20,6 @@ import {
 } from '../data/editorialContent';
 import type { SiteRoute } from '../lib/router';
 import { formatNaira } from '../types/campusRide';
-import { Hero3DFleetScene } from '../components/Hero3DFleetScene';
 import { ReviewsSection } from '../components/ReviewsSection';
 import { TrustedPartnersStrip } from '../components/TrustedPartnersStrip';
 import {
@@ -28,6 +27,47 @@ import {
   RevealBlock,
   StoryMediaFrame,
 } from '../components/StoryMotion';
+
+// Three.js (~0.7 MB) lives in its own chunk and is only fetched for the hero.
+const Hero3DFleetScene = lazy(() =>
+  import('../components/Hero3DFleetScene').then((m) => ({
+    default: m.Hero3DFleetScene,
+  }))
+);
+
+// Same dark backdrop + headline scrim the live scene uses, so nothing jumps
+// when the 3D canvas takes over.
+const HeroScenePlaceholder: React.FC = () => (
+  <div className="relative h-full w-full overflow-hidden bg-slate-950">
+    <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-slate-950/88 via-slate-950/38 to-transparent" />
+  </div>
+);
+
+// Paint the headline first, then start the heavy 3D work when the browser is idle.
+function useAfterFirstPaint(): boolean {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    let idleId: number | undefined;
+    let timerId: number | undefined;
+    const raf = requestAnimationFrame(() => {
+      if (w.requestIdleCallback) {
+        idleId = w.requestIdleCallback(() => setReady(true), { timeout: 900 });
+      } else {
+        timerId = window.setTimeout(() => setReady(true), 120);
+      }
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      if (idleId !== undefined) w.cancelIdleCallback?.(idleId);
+      if (timerId !== undefined) window.clearTimeout(timerId);
+    };
+  }, []);
+  return ready;
+}
 
 interface HomePageProps {
   onNavigate: (route: SiteRoute | string) => void;
@@ -43,6 +83,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   signingIn,
 }) => {
   const recentPosts = loadAllBlogPosts().slice(0, 3);
+  const sceneReady = useAfterFirstPaint();
 
   const handlePrimaryCta = () => {
     if (isSignedIn) {
@@ -57,7 +98,13 @@ export const HomePage: React.FC<HomePageProps> = ({
       {/* 1. Interactive 3D Hero Section: Moving Luxury SUV, Executive Sedan & Twin 18-Seater Shuttle Buses */}
       <section className="relative min-h-[580px] lg:min-h-[650px] w-full overflow-hidden bg-slate-950 text-white">
         <div className="absolute inset-0">
-          <Hero3DFleetScene />
+          {sceneReady ? (
+            <Suspense fallback={<HeroScenePlaceholder />}>
+              <Hero3DFleetScene />
+            </Suspense>
+          ) : (
+            <HeroScenePlaceholder />
+          )}
         </div>
 
         {/* Unobstructed left editorial overlay keeping center/right convoy showcase clearly visible */}
@@ -336,6 +383,8 @@ export const HomePage: React.FC<HomePageProps> = ({
                       src={tier.image}
                       alt={tier.label}
                       referrerPolicy="no-referrer"
+                      loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
                     />
                   </div>
@@ -470,6 +519,8 @@ export const HomePage: React.FC<HomePageProps> = ({
                       src={post.coverImage}
                       alt={post.title}
                       referrerPolicy="no-referrer"
+                      loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
                     />
                   </div>

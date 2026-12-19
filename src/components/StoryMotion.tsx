@@ -93,6 +93,8 @@ export const StoryMediaFrame: React.FC<StoryMediaFrameProps> = ({
           src={src}
           alt={alt}
           referrerPolicy="no-referrer"
+          loading="lazy"
+          decoding="async"
           onError={() => setImgError(true)}
           className={`h-full w-full object-cover ${kenBurns ? 'animate-ken-burns' : ''}`}
         />

@@ -1,10 +1,10 @@
 import type { InterstateRoute, VehicleType } from '../types/campusRide';
 
 export const MEDIA_ASSETS = {
-  heroCampus: '/src/assets/images/hero_campus_transit_1797471223172.jpg',
-  bus18: '/src/assets/images/vehicle_bus_shuttle_1797471223569.jpg',
-  sharedSedan: '/src/assets/images/vehicle_shared_sedan_1797471224996.jpg',
-  luxuryHire: '/src/assets/images/vehicle_luxury_suv_1797471225093.jpg',
+  heroCampus: '/src/assets/images/hero_campus_transit_1797471223172.webp',
+  bus18: '/src/assets/images/vehicle_bus_shuttle_1797471223569.webp',
+  sharedSedan: '/src/assets/images/vehicle_shared_sedan_1797471224996.webp',
+  luxuryHire: '/src/assets/images/vehicle_luxury_suv_1797471225093.webp',
 } as const;
 
 export const NIGERIAN_UNIVERSITIES = [

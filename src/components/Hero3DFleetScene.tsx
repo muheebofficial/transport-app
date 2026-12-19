@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ChevronDown, ChevronUp, Pause, Play } from 'lucide-react';
 import { STORY_MEDIA } from '../data/editorialContent';
 
@@ -22,47 +25,151 @@ const _camTargetPos = new THREE.Vector3();
 const _camTargetLook = new THREE.Vector3();
 const _currentLook = new THREE.Vector3(0, 1.35, -3.2);
 
-function createNigerianSkyTexture(): THREE.CanvasTexture {
+// ---------------------------------------------------------------------------
+// Draw-call reduction helpers. The scene is made of hundreds of tiny meshes;
+// merging static parts that share a material turns them into a handful of draws
+// without changing how anything looks.
+// ---------------------------------------------------------------------------
+function bakedClone(
+  geo: THREE.BufferGeometry,
+  matrix?: THREE.Matrix4
+): THREE.BufferGeometry {
+  let g = geo.clone();
+  if (g.index) g = g.toNonIndexed();
+  if (matrix) g.applyMatrix4(matrix);
+  for (const name of Object.keys(g.attributes)) {
+    if (name !== 'position' && name !== 'normal' && name !== 'uv') {
+      g.deleteAttribute(name);
+    }
+  }
+  g.clearGroups();
+  return g;
+}
+
+function mergeBaked(
+  parts: { geo: THREE.BufferGeometry; matrix?: THREE.Matrix4 }[]
+): THREE.BufferGeometry {
+  const baked = parts.map((p) => bakedClone(p.geo, p.matrix));
+  const merged = mergeGeometries(baked, false);
+  baked.forEach((g) => g.dispose());
+  return merged ?? parts[0].geo;
+}
+
+/** Merge a group's direct child meshes that share material + shadow flags. */
+function mergeStaticMeshes(group: THREE.Group): void {
+  const buckets = new Map<string, THREE.Mesh[]>();
+  for (const child of [...group.children]) {
+    const m = child as THREE.Mesh;
+    if (!m.isMesh || Array.isArray(m.material)) continue;
+    const key = [
+      m.material.uuid,
+      m.castShadow ? 1 : 0,
+      m.receiveShadow ? 1 : 0,
+      m.renderOrder,
+    ].join('|');
+    const list = buckets.get(key);
+    if (list) list.push(m);
+    else buckets.set(key, [m]);
+  }
+  buckets.forEach((list) => {
+    if (list.length < 2) return;
+    list.forEach((m) => m.updateMatrix());
+    const merged = mergeBaked(
+      list.map((m) => ({ geo: m.geometry, matrix: m.matrix }))
+    );
+    const out = new THREE.Mesh(merged, list[0].material);
+    out.castShadow = list[0].castShadow;
+    out.receiveShadow = list[0].receiveShadow;
+    out.renderOrder = list[0].renderOrder;
+    list.forEach((m) => group.remove(m));
+    group.add(out);
+  });
+}
+
+function createSunriseEnvTexture(): THREE.CanvasTexture {
+  const W = 1024;
+  const H = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0.0, '#16335c');
+    g.addColorStop(0.2, '#2f5a8c');
+    g.addColorStop(0.36, '#8497b0');
+    g.addColorStop(0.44, '#dba77f');
+    g.addColorStop(0.485, '#f3bd8c');
+    g.addColorStop(0.5, '#f7cfa0');
+    g.addColorStop(0.515, '#4a3f36');
+    g.addColorStop(0.68, '#2c2c2b');
+    g.addColorStop(1.0, '#17191a');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // low sun, matching the key light direction
+    const sx = 361;
+    const sy = 190;
+    const halo = ctx.createRadialGradient(sx, sy, 6, sx, sy, 260);
+    halo.addColorStop(0, 'rgba(255,250,235,1)');
+    halo.addColorStop(0.12, 'rgba(255,226,170,0.95)');
+    halo.addColorStop(0.4, 'rgba(244,160,90,0.38)');
+    halo.addColorStop(1, 'rgba(244,160,90,0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, W, H);
+
+    // overhead softbox strips (long clean highlights on roofs / bonnets)
+    ctx.shadowColor = 'rgba(255,244,225,0.9)';
+    ctx.shadowBlur = 24;
+    ctx.fillStyle = 'rgba(255,246,230,0.8)';
+    ctx.fillRect(150, 52, 460, 20);
+    ctx.fillRect(640, 84, 260, 14);
+    ctx.shadowBlur = 0;
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Roughness companion for the asphalt: polished tyre lanes and paint are
+// glossier than the coarse aggregate, so the road picks up a sunrise sheen.
+function createAsphaltRoughnessTexture(maxAnisotropy: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 512;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    // Rich golden-hour West-African sunrise gradient with harmattan atmospheric glow
-    const grad = ctx.createLinearGradient(0, 0, 0, 512);
-    grad.addColorStop(0.0, '#07111f');
-    grad.addColorStop(0.32, '#132840');
-    grad.addColorStop(0.62, '#354259');
-    grad.addColorStop(0.8, '#8a523e');
-    grad.addColorStop(0.92, '#d48759');
-    grad.addColorStop(1.0, '#eab381');
-    ctx.fillStyle = grad;
+    ctx.fillStyle = '#e4e4e4';
     ctx.fillRect(0, 0, 512, 512);
-
-    // Warm diffused sunrise solar glow on the eastern horizon
-    const sun = ctx.createRadialGradient(375, 420, 8, 375, 420, 210);
-    sun.addColorStop(0, 'rgba(255, 248, 224, 0.94)');
-    sun.addColorStop(0.24, 'rgba(253, 196, 128, 0.55)');
-    sun.addColorStop(0.65, 'rgba(217, 119, 6, 0.16)');
-    sun.addColorStop(1, 'rgba(217, 119, 6, 0)');
-    ctx.fillStyle = sun;
-    ctx.fillRect(0, 0, 512, 512);
-
-    // Soft layered sunrise cloud streaks
-    ctx.fillStyle = 'rgba(255, 232, 196, 0.14)';
-    [
-      [110, 325, 130, 14],
-      [290, 300, 160, 16],
-      [210, 355, 180, 12],
-      [410, 340, 110, 12],
-    ].forEach(([cx, cy, rx, ry]) => {
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
+    for (let i = 0; i < 9000; i++) {
+      const x = (i * 137) % 512;
+      const y = (i * 313) % 512;
+      const v = 190 + (i % 60);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+    [65, 119, 230, 284, 395, 449].forEach((x) => {
+      const grad = ctx.createLinearGradient(x - 12, 0, x + 12, 0);
+      grad.addColorStop(0, 'rgba(120,120,120,0)');
+      grad.addColorStop(0.5, 'rgba(120,120,120,0.85)');
+      grad.addColorStop(1, 'rgba(120,120,120,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(x - 12, 0, 24, 512);
     });
+    ctx.fillStyle = '#9a9a9a';
+    [8, 497].forEach((x) => ctx.fillRect(x, 0, 7, 512));
+    [20, 488].forEach((x) => ctx.fillRect(x, 0, 4, 512));
+    for (let y = 12; y < 512; y += 64) {
+      ctx.fillRect(172, y, 5, 34);
+      ctx.fillRect(335, y, 5, 34);
+    }
   }
   const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 14);
+  tex.anisotropy = maxAnisotropy;
   return tex;
 }
 
@@ -314,106 +421,130 @@ function createSecurityLiveryTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createWheel(
+// One shared set of geometries/materials per wheel size. Each wheel is now 4
+// meshes (tire, rim+spokes, rotor, caliper+hub) instead of ~17.
+interface WheelProto {
+  tireGeo: THREE.BufferGeometry;
+  rimGeo: THREE.BufferGeometry;
+  rotorGeo: THREE.BufferGeometry;
+  caliperGeo: THREE.BufferGeometry;
+}
+const wheelProtos = new Map<string, WheelProto>();
+let sharedTireMat: THREE.MeshStandardMaterial | null = null;
+let sharedRimMat: THREE.MeshPhysicalMaterial | null = null;
+let sharedRotorMat: THREE.MeshStandardMaterial | null = null;
+const caliperMats = new Map<number, THREE.MeshStandardMaterial>();
+
+function getWheelProto(
   radius: number,
   width: number,
-  caliperHex = 0x059669
-): THREE.Group {
-  const wheel = new THREE.Group();
+  caliperHex: number
+): WheelProto {
+  const key = `${radius}|${width}|${caliperHex}`;
+  const cached = wheelProtos.get(key);
+  if (cached) return cached;
 
-  const tireMat = new THREE.MeshStandardMaterial({
-    color: 0x0f141c,
-    roughness: 0.9,
-    metalness: 0.05,
-  });
-  const rimMat = new THREE.MeshPhysicalMaterial({
-    color: 0xe2e8f0,
-    roughness: 0.14,
-    metalness: 0.94,
-    clearcoat: 0.85,
-  });
-  const rotorMat = new THREE.MeshStandardMaterial({
-    color: 0x475569,
-    roughness: 0.32,
-    metalness: 0.85,
-  });
-  const caliperMat = new THREE.MeshStandardMaterial({
-    color: caliperHex,
-    roughness: 0.3,
-    metalness: 0.55,
-  });
+  const cyl = (r: number, w: number, seg: number) => {
+    const g = new THREE.CylinderGeometry(r, r, w, seg);
+    g.rotateZ(Math.PI / 2);
+    return g;
+  };
 
-  // Main tire carcass + rounded shoulder ring
-  const tireGeo = new THREE.CylinderGeometry(radius, radius, width, 28);
-  tireGeo.rotateZ(Math.PI / 2);
-  const tire = new THREE.Mesh(tireGeo, tireMat);
-  tire.castShadow = true;
-  wheel.add(tire);
-
-  // Outer machined alloy barrel lip
-  const lipGeo = new THREE.CylinderGeometry(
-    radius * 0.67,
-    radius * 0.67,
-    width + 0.018,
-    22
-  );
-  lipGeo.rotateZ(Math.PI / 2);
-  wheel.add(new THREE.Mesh(lipGeo, rimMat));
-
-  // Dark brake recess & metallic disc rotor
-  const innerDrumGeo = new THREE.CylinderGeometry(
-    radius * 0.59,
-    radius * 0.59,
-    width + 0.02,
-    20
-  );
-  innerDrumGeo.rotateZ(Math.PI / 2);
-  wheel.add(new THREE.Mesh(innerDrumGeo, tireMat));
-
-  const rotorGeo = new THREE.CylinderGeometry(
-    radius * 0.45,
-    radius * 0.45,
-    width * 0.55,
-    18
-  );
-  rotorGeo.rotateZ(Math.PI / 2);
-  wheel.add(new THREE.Mesh(rotorGeo, rotorMat));
-
-  // Painted brake caliper peeking through spokes
-  const caliper = new THREE.Mesh(
-    new THREE.BoxGeometry(width * 0.48, radius * 0.24, radius * 0.16),
-    caliperMat
-  );
-  caliper.position.set(0, radius * 0.24, -radius * 0.26);
-  wheel.add(caliper);
-
-  // Center emblem cap
-  const hubGeo = new THREE.CylinderGeometry(
-    radius * 0.16,
-    radius * 0.16,
-    width + 0.04,
-    14
-  );
-  hubGeo.rotateZ(Math.PI / 2);
-  wheel.add(new THREE.Mesh(hubGeo, caliperMat));
-
-  // Twin-5-spoke luxury/performance alloy wheel pattern
+  const tireParts = [
+    { geo: cyl(radius, width, 28) },
+    { geo: cyl(radius * 0.59, width + 0.02, 20) },
+  ];
+  const rimParts: { geo: THREE.BufferGeometry; matrix?: THREE.Matrix4 }[] = [
+    { geo: cyl(radius * 0.67, width + 0.018, 22) },
+  ];
   const spokeGeo = new THREE.BoxGeometry(width + 0.028, radius * 0.62, 0.036);
   for (let i = 0; i < 5; i++) {
     const baseAngle = (i * Math.PI * 2) / 5;
     [-0.14, 0.14].forEach((offset) => {
       const a = baseAngle + offset;
-      const spoke = new THREE.Mesh(spokeGeo, rimMat);
-      spoke.rotation.x = a;
-      spoke.position.set(
-        0,
-        Math.cos(a) * radius * 0.31,
-        Math.sin(a) * radius * 0.31
-      );
-      wheel.add(spoke);
+      rimParts.push({
+        geo: spokeGeo,
+        matrix: new THREE.Matrix4().compose(
+          new THREE.Vector3(
+            0,
+            Math.cos(a) * radius * 0.31,
+            Math.sin(a) * radius * 0.31
+          ),
+          new THREE.Quaternion().setFromEuler(new THREE.Euler(a, 0, 0)),
+          new THREE.Vector3(1, 1, 1)
+        ),
+      });
     });
   }
+  const caliperBox = new THREE.BoxGeometry(
+    width * 0.48,
+    radius * 0.24,
+    radius * 0.16
+  );
+  const proto: WheelProto = {
+    tireGeo: mergeBaked(tireParts),
+    rimGeo: mergeBaked(rimParts),
+    rotorGeo: cyl(radius * 0.45, width * 0.55, 18),
+    caliperGeo: mergeBaked([
+      {
+        geo: caliperBox,
+        matrix: new THREE.Matrix4().makeTranslation(
+          0,
+          radius * 0.24,
+          -radius * 0.26
+        ),
+      },
+      { geo: cyl(radius * 0.16, width + 0.04, 14) },
+    ]),
+  };
+  tireParts.forEach((p) => p.geo.dispose());
+  spokeGeo.dispose();
+  caliperBox.dispose();
+  wheelProtos.set(key, proto);
+  return proto;
+}
 
+function createWheel(
+  radius: number,
+  width: number,
+  caliperHex = 0x059669
+): THREE.Group {
+  sharedTireMat ??= new THREE.MeshStandardMaterial({
+    color: 0x0f141c,
+    roughness: 0.9,
+    metalness: 0.05,
+  });
+  sharedRimMat ??= new THREE.MeshPhysicalMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.14,
+    metalness: 0.94,
+    clearcoat: 0.85,
+  });
+  sharedRotorMat ??= new THREE.MeshStandardMaterial({
+    color: 0x475569,
+    roughness: 0.32,
+    metalness: 0.85,
+  });
+  let caliperMat = caliperMats.get(caliperHex);
+  if (!caliperMat) {
+    caliperMat = new THREE.MeshStandardMaterial({
+      color: caliperHex,
+      roughness: 0.3,
+      metalness: 0.55,
+    });
+    caliperMats.set(caliperHex, caliperMat);
+  }
+
+  const proto = getWheelProto(radius, width, caliperHex);
+  const wheel = new THREE.Group();
+  const tire = new THREE.Mesh(proto.tireGeo, sharedTireMat);
+  tire.castShadow = true;
+  wheel.add(
+    tire,
+    new THREE.Mesh(proto.rimGeo, sharedRimMat),
+    new THREE.Mesh(proto.rotorGeo, sharedRotorMat),
+    new THREE.Mesh(proto.caliperGeo, caliperMat)
+  );
   return wheel;
 }
 
@@ -1432,42 +1563,60 @@ function buildExecutiveSedan(
   return { group, wheels: { wheelMeshes: wheels }, disposableTex: [plateTex] };
 }
 
+let palmGeos: { trunk: THREE.BufferGeometry; fronds: THREE.BufferGeometry } | null =
+  null;
+let acaciaGeos: {
+  trunk: THREE.BufferGeometry;
+  crown: THREE.BufferGeometry;
+} | null = null;
+
 function buildPalmTreeMesh(
   trunkMat: THREE.Material,
   frondMat: THREE.Material,
   scaleFactor: number
 ): THREE.Group {
-  const palm = new THREE.Group();
-
-  const lowerTrunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14, 0.25, 3.2, 7),
-    trunkMat
-  );
-  lowerTrunk.position.y = 1.6;
-  lowerTrunk.rotation.z = 0.04;
-  lowerTrunk.castShadow = true;
-
-  const upperTrunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.1, 0.14, 2.9, 7),
-    trunkMat
-  );
-  upperTrunk.position.set(-0.1, 4.45, 0);
-  upperTrunk.rotation.z = 0.08;
-  upperTrunk.castShadow = true;
-  palm.add(lowerTrunk, upperTrunk);
-
-  const frondGeo = new THREE.ConeGeometry(0.42, 2.9, 5);
-  frondGeo.rotateX(Math.PI / 2);
-  for (let i = 0; i < 8; i++) {
-    const frond = new THREE.Mesh(frondGeo, frondMat);
-    const angle = (i * Math.PI * 2) / 8;
-    frond.position.set(-0.18, 5.85, 0);
-    frond.rotation.y = angle;
-    frond.rotation.x = 0.34 + (i % 2) * 0.14;
-    frond.translateZ(1.15);
-    palm.add(frond);
+  if (!palmGeos) {
+    const lower = new THREE.CylinderGeometry(0.14, 0.25, 3.2, 7);
+    const upper = new THREE.CylinderGeometry(0.1, 0.14, 2.9, 7);
+    const lowerM = new THREE.Matrix4().compose(
+      new THREE.Vector3(0, 1.6, 0),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 0.04)),
+      new THREE.Vector3(1, 1, 1)
+    );
+    const upperM = new THREE.Matrix4().compose(
+      new THREE.Vector3(-0.1, 4.45, 0),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 0.08)),
+      new THREE.Vector3(1, 1, 1)
+    );
+    const frondGeo = new THREE.ConeGeometry(0.42, 2.9, 5);
+    frondGeo.rotateX(Math.PI / 2);
+    const frondParts: { geo: THREE.BufferGeometry; matrix: THREE.Matrix4 }[] =
+      [];
+    for (let i = 0; i < 8; i++) {
+      const o = new THREE.Object3D();
+      o.position.set(-0.18, 5.85, 0);
+      o.rotation.y = (i * Math.PI * 2) / 8;
+      o.rotation.x = 0.34 + (i % 2) * 0.14;
+      o.translateZ(1.15);
+      o.updateMatrix();
+      frondParts.push({ geo: frondGeo, matrix: o.matrix.clone() });
+    }
+    palmGeos = {
+      trunk: mergeBaked([
+        { geo: lower, matrix: lowerM },
+        { geo: upper, matrix: upperM },
+      ]),
+      fronds: mergeBaked(frondParts),
+    };
+    lower.dispose();
+    upper.dispose();
+    frondGeo.dispose();
   }
 
+  const palm = new THREE.Group();
+  const trunk = new THREE.Mesh(palmGeos.trunk, trunkMat);
+  trunk.castShadow = true;
+  palm.add(trunk, new THREE.Mesh(palmGeos.fronds, frondMat));
   palm.scale.setScalar(scaleFactor);
   return palm;
 }
@@ -1477,29 +1626,37 @@ function buildSavannahCanopyTree(
   foliageMat: THREE.Material,
   scaleFactor: number
 ): THREE.Group {
+  if (!acaciaGeos) {
+    const trunkGeo = new THREE.CylinderGeometry(0.18, 0.32, 3.1, 8);
+    trunkGeo.translate(0, 1.55, 0);
+    // Broad umbrella savannah / rainforest crown clusters
+    const crownParts = (
+      [
+        [0, 3.6, 0, 2.1, 0.9],
+        [-0.95, 3.25, 0.55, 1.45, 0.72],
+        [0.95, 3.3, -0.5, 1.5, 0.75],
+      ] as const
+    ).map(([cx, cy, cz, cr, sy]) => ({
+      geo: new THREE.DodecahedronGeometry(cr, 1),
+      matrix: new THREE.Matrix4().compose(
+        new THREE.Vector3(cx, cy, cz),
+        new THREE.Quaternion(),
+        new THREE.Vector3(1.15, sy, 1.05)
+      ),
+    }));
+    acaciaGeos = {
+      trunk: trunkGeo,
+      crown: mergeBaked(crownParts),
+    };
+    crownParts.forEach((p) => p.geo.dispose());
+  }
+
   const tree = new THREE.Group();
-
-  const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.18, 0.32, 3.1, 8),
-    trunkMat
-  );
-  trunk.position.y = 1.55;
+  const trunk = new THREE.Mesh(acaciaGeos.trunk, trunkMat);
   trunk.castShadow = true;
-  tree.add(trunk);
-
-  // Broad umbrella savannah / rainforest crown clusters
-  [
-    [0, 3.6, 0, 2.1, 0.9],
-    [-0.95, 3.25, 0.55, 1.45, 0.72],
-    [0.95, 3.3, -0.5, 1.5, 0.75],
-  ].forEach(([cx, cy, cz, cr, sy]) => {
-    const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(cr, 1), foliageMat);
-    puff.scale.set(1.15, sy, 1.05);
-    puff.position.set(cx, cy, cz);
-    puff.castShadow = true;
-    tree.add(puff);
-  });
-
+  const crown = new THREE.Mesh(acaciaGeos.crown, foliageMat);
+  crown.castShadow = true;
+  tree.add(trunk, crown);
   tree.scale.setScalar(scaleFactor);
   return tree;
 }
@@ -1558,10 +1715,22 @@ export const Hero3DFleetScene: React.FC = () => {
       return;
     }
 
+    // Quality tiers: full cinematic (bloom, 2k shadows) on capable desktops,
+    // lighter on phones / low-core devices, minimal on software rendering.
+    const isMobile =
+      window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768;
+    const lowCores = (navigator.hardwareConcurrency || 8) <= 4;
+    let quality: 'high' | 'medium' | 'low' = isSoftwareGl
+      ? 'low'
+      : isMobile || lowCores
+        ? 'medium'
+        : 'high';
+    const useComposerInitially = quality === 'high';
+
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
+        antialias: !isSoftwareGl && !useComposerInitially,
         powerPreference: 'high-performance',
       });
     } catch {
@@ -1569,12 +1738,16 @@ export const Hero3DFleetScene: React.FC = () => {
       return;
     }
 
+    const maxPixelRatio = quality === 'high' ? 2 : quality === 'medium' ? 1.5 : 1;
+    let pixelRatio = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.18;
-    renderer.setPixelRatio(
-      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
-    );
+    renderer.toneMappingExposure = 1.22;
+    renderer.setPixelRatio(pixelRatio);
+    // Transmissive glass needs an extra scene pass; render it at half size.
+    (
+      renderer as THREE.WebGLRenderer & { transmissionResolutionScale?: number }
+    ).transmissionResolutionScale = 0.5;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.setSize(mount.clientWidth || 1200, mount.clientHeight || 660);
@@ -1592,15 +1765,16 @@ export const Hero3DFleetScene: React.FC = () => {
     renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
     const scene = new THREE.Scene();
-    const skyTex = createNigerianSkyTexture();
+    // One sunrise sky drives both the visible backdrop and the reflections.
+    const skyTex = createSunriseEnvTexture();
     scene.background = skyTex;
-    scene.fog = new THREE.FogExp2(0x2a2736, 0.0082);
+    // Warm horizon haze: distant hills and road melt into the glow.
+    scene.fog = new THREE.FogExp2(0x8f7468, 0.0062);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmremGenerator.fromScene(
-      new RoomEnvironment(),
-      0.04
-    ).texture;
+    const envTarget = pmremGenerator.fromEquirectangular(skyTex);
+    scene.environment = envTarget.texture;
+    scene.environmentIntensity = 1.2;
     pmremGenerator.dispose();
 
     const width = mount.clientWidth || 1200;
@@ -1610,14 +1784,15 @@ export const Hero3DFleetScene: React.FC = () => {
     camera.lookAt(_currentLook);
 
     // Warm golden Nigerian sunrise key + tropical hemisphere + cool fill + overhead softbox
-    const hemiLight = new THREE.HemisphereLight(0xfde68a, 0x1e3a23, 0.92);
+    const hemiLight = new THREE.HemisphereLight(0xfde68a, 0x1e3a23, 0.38);
     scene.add(hemiLight);
 
-    const sunKey = new THREE.DirectionalLight(0xffedd5, 2.65);
+    const sunKey = new THREE.DirectionalLight(0xffe2bf, 3.2);
     sunKey.position.set(24, 18, -32);
     sunKey.castShadow = !isSoftwareGl;
-    sunKey.shadow.mapSize.width = 1024;
-    sunKey.shadow.mapSize.height = 1024;
+    const shadowRes = quality === 'high' ? 2048 : 1024;
+    sunKey.shadow.mapSize.width = shadowRes;
+    sunKey.shadow.mapSize.height = shadowRes;
     sunKey.shadow.camera.near = 2;
     sunKey.shadow.camera.far = 100;
     sunKey.shadow.camera.left = -26;
@@ -1628,20 +1803,16 @@ export const Hero3DFleetScene: React.FC = () => {
     sunKey.shadow.normalBias = 0.02;
     scene.add(sunKey);
 
-    const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.78);
-    fillLight.position.set(-18, 14, 20);
+    const fillLight = new THREE.DirectionalLight(0xdbe7ff, 0.95);
+    fillLight.position.set(16, 9, 22);
     scene.add(fillLight);
 
-    if (!isSoftwareGl) {
-      RectAreaLightUniformsLib.init();
-      const skySoftbox = new THREE.RectAreaLight(0xfde68a, 1.35, 16, 28);
-      skySoftbox.position.set(2, 11, -2);
-      skySoftbox.lookAt(0, 0, -2);
-      scene.add(skySoftbox);
-    }
+    // (The old RectAreaLight softbox is replaced by the image-based lighting
+    // above: same soft top light, far cheaper shaders.)
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const asphaltTex = createAsphaltTexture(maxAniso);
+    const asphaltRoughTex = createAsphaltRoughnessTexture(maxAniso);
     const lateriteTex = createLateriteShoulderTexture(maxAniso);
     const shadowTex = createContactShadowTexture();
     const beamTex = createHeadlightBeamTexture();
@@ -1678,8 +1849,10 @@ export const Hero3DFleetScene: React.FC = () => {
     roadGeo.rotateX(-Math.PI / 2);
     const roadMat = new THREE.MeshStandardMaterial({
       map: asphaltTex,
-      roughness: 0.68,
+      roughnessMap: asphaltRoughTex,
+      roughness: 0.78,
       metalness: 0.1,
+      envMapIntensity: 1.4,
     });
     const road = new THREE.Mesh(roadGeo, roadMat);
     road.position.y = 0.0;
@@ -1902,6 +2075,7 @@ export const Hero3DFleetScene: React.FC = () => {
         span.add(legL, legR, beam, signBoard);
       }
 
+      mergeStaticMeshes(span);
       span.position.z = -104 + i * spanSpacing;
       scene.add(span);
       scrollingSpans.push(span);
@@ -1992,6 +2166,15 @@ export const Hero3DFleetScene: React.FC = () => {
     tailEscort.group.position.set(4.85, 0, 11.4);
     scene.add(tailEscort.group);
 
+    [
+      luxurySuv,
+      leadBus,
+      rearBus,
+      shareSedan,
+      leadEscort,
+      tailEscort,
+    ].forEach((v) => mergeStaticMeshes(v.group));
+
     const allWheels = [
       ...luxurySuv.wheels.wheelMeshes,
       ...leadBus.wheels.wheelMeshes,
@@ -2008,6 +2191,7 @@ export const Hero3DFleetScene: React.FC = () => {
     const extraTextures: THREE.Texture[] = [
       skyTex,
       asphaltTex,
+      asphaltRoughTex,
       lateriteTex,
       shadowTex,
       beamTex,
@@ -2022,14 +2206,65 @@ export const Hero3DFleetScene: React.FC = () => {
       ...tailEscort.disposableTex,
     ];
 
-    if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
+    // Cinematic post: a soft bloom so headlights, tail lights, beacons and the
+    // low sun glow like real light sources. MSAA lives on the composer targets.
+    let composer: EffectComposer | null = null;
+    if (useComposerInitially) {
+      const rt = new THREE.WebGLRenderTarget(1, 1, {
+        type: THREE.HalfFloatType,
+        samples: 4,
+      });
+      composer = new EffectComposer(renderer, rt);
+      composer.setPixelRatio(pixelRatio);
+      composer.setSize(
+        mount.clientWidth || 1200,
+        mount.clientHeight || 660
+      );
+      composer.addPass(new RenderPass(scene, camera));
+      composer.addPass(
+        new UnrealBloomPass(
+          new THREE.Vector2(
+            (mount.clientWidth || 1200) / 2,
+            (mount.clientHeight || 660) / 2
+          ),
+          0.38,
+          0.55,
+          0.92
+        )
+      );
+      composer.addPass(new OutputPass());
     }
 
     const clock = new THREE.Clock();
     let frameId = 0;
     let disposed = false;
     let elapsedSim = 0;
+    let running = false;
+    let inView = true;
+
+    // Adaptive quality: if the device cannot hold ~30fps, step down gracefully.
+    let perfFrames = 0;
+    let perfStart = 0;
+    let perfLevel = 0;
+    const stepDownQuality = () => {
+      perfLevel++;
+      if (perfLevel === 1 && composer) {
+        composer.dispose();
+        composer = null;
+        renderer.setPixelRatio(pixelRatio);
+        renderer.setSize(
+          mount.clientWidth || 1200,
+          mount.clientHeight || 660
+        );
+      } else if (pixelRatio > 1) {
+        pixelRatio = 1;
+        renderer.setPixelRatio(1);
+        renderer.setSize(
+          mount.clientWidth || 1200,
+          mount.clientHeight || 660
+        );
+      }
+    };
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -2055,11 +2290,40 @@ export const Hero3DFleetScene: React.FC = () => {
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      composer?.setSize(w, h);
     };
     window.addEventListener('resize', handleResize);
 
+    // Stop burning GPU when the hero is scrolled away or the tab is hidden.
+    const kick = () => {
+      if (running || disposed) return;
+      running = true;
+      clock.getDelta();
+      perfFrames = 0;
+      tick();
+    };
+    const observer =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              inView = entries[entries.length - 1].isIntersecting;
+              if (inView && !document.hidden) kick();
+            },
+            { threshold: 0 }
+          )
+        : null;
+    observer?.observe(mount);
+    const onVisibility = () => {
+      if (!document.hidden && inView) kick();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     const tick = () => {
       if (disposed) return;
+      if (!inView || document.hidden) {
+        running = false;
+        return;
+      }
       const rawDelta = Math.min(clock.getDelta(), 0.05);
       const activeDelta = pausedRef.current ? 0 : rawDelta;
       elapsedSim += activeDelta;
@@ -2067,6 +2331,7 @@ export const Hero3DFleetScene: React.FC = () => {
       const speed = 17.5;
       if (!pausedRef.current) {
         asphaltTex.offset.y = (asphaltTex.offset.y + activeDelta * 1.02) % 1;
+        asphaltRoughTex.offset.y = asphaltTex.offset.y;
         lateriteTex.offset.y = (lateriteTex.offset.y + activeDelta * 1.54) % 1;
 
         for (let i = 0; i < scrollingSpans.length; i++) {
@@ -2207,7 +2472,23 @@ export const Hero3DFleetScene: React.FC = () => {
       );
       camera.lookAt(_currentLook);
 
-      renderer.render(scene, camera);
+      if (composer) {
+        composer.render(rawDelta);
+      } else {
+        renderer.render(scene, camera);
+      }
+
+      if (!isSoftwareGl && !pausedRef.current) {
+        const now = performance.now();
+        if (perfFrames === 0) perfStart = now;
+        perfFrames++;
+        if (perfFrames === 150) {
+          const avgMs = (now - perfStart) / 150;
+          perfFrames = 0;
+          if (avgMs > 36 && perfLevel < 2) stepDownQuality();
+        }
+      }
+
       if (isSoftwareGl) {
         afterDraw(tick);
       } else {
@@ -2215,13 +2496,28 @@ export const Hero3DFleetScene: React.FC = () => {
       }
     };
 
-    tick();
+    const startLoop = () => {
+      if (!disposed) kick();
+    };
+    // Compile shaders without freezing the page, then start drawing.
+    const compiler = renderer as THREE.WebGLRenderer & {
+      compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<unknown>;
+    };
+    if (!isSoftwareGl && compiler.compileAsync) {
+      compiler.compileAsync(scene, camera).then(startLoop, startLoop);
+    } else {
+      startLoop();
+    }
 
     return () => {
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       window.removeEventListener('resize', handleResize);
+      document.removeEventListener('visibilitychange', onVisibility);
+      observer?.disconnect();
+      composer?.dispose();
+      envTarget.dispose();
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener(
         'webglcontextrestored',

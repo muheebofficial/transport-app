@@ -289,6 +289,8 @@ export const BlogPage: React.FC<BlogPageProps> = ({
                       src={post.coverImage}
                       alt={post.title}
                       referrerPolicy="no-referrer"
+                      loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover"
                     />
                   </div>
@@ -539,6 +541,7 @@ export const BlogPage: React.FC<BlogPageProps> = ({
                       src={featured.coverImage}
                       alt={featured.title}
                       referrerPolicy="no-referrer"
+                      decoding="async"
                       className="h-full w-full object-cover animate-ken-burns"
                     />
                   </div>
@@ -588,6 +591,8 @@ export const BlogPage: React.FC<BlogPageProps> = ({
                           src={post.coverImage}
                           alt={post.title}
                           referrerPolicy="no-referrer"
+                          loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
                         />
                       </div>

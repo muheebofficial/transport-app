@@ -1,4 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, {
+  Suspense,
+  lazy,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import {
   CheckCircle2,
   LogOut,
@@ -7,26 +13,90 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { AdminWorkspace } from './components/AdminWorkspace';
-import { DriverWorkspace } from './components/DriverWorkspace';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   GoogleLocationPortalGate,
   GoogleLocationTopBanner,
 } from './components/LocationEnforcementGate';
-import { OnboardingModal } from './components/OnboardingModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { SiteFooter, SiteHeader } from './components/SiteChrome';
-import { StudentWorkspace } from './components/StudentWorkspace';
 import { AppProvider, useApp, type WorkspaceMode } from './context/AppContext';
 import { loadAllBlogPosts, type BlogPost } from './data/editorialContent';
 import { useSiteRouter } from './lib/router';
 import { buildRouteSeo, usePageSeo } from './lib/seo';
-import { AboutPage } from './pages/AboutPage';
-import { BlogPage } from './pages/BlogPage';
-import { ContactPage } from './pages/ContactPage';
 import { HomePage } from './pages/HomePage';
-import { ServicesPage } from './pages/ServicesPage';
+
+// Code-split everything that is not needed to paint the homepage. Each of these
+// becomes its own chunk that is only downloaded when the visitor opens it.
+const loaders = {
+  AdminWorkspace: () => import('./components/AdminWorkspace'),
+  DriverWorkspace: () => import('./components/DriverWorkspace'),
+  StudentWorkspace: () => import('./components/StudentWorkspace'),
+  OnboardingModal: () => import('./components/OnboardingModal'),
+  AboutPage: () => import('./pages/AboutPage'),
+  BlogPage: () => import('./pages/BlogPage'),
+  ContactPage: () => import('./pages/ContactPage'),
+  ServicesPage: () => import('./pages/ServicesPage'),
+};
+
+const AdminWorkspace = lazy(() =>
+  loaders.AdminWorkspace().then((m) => ({ default: m.AdminWorkspace }))
+);
+const DriverWorkspace = lazy(() =>
+  loaders.DriverWorkspace().then((m) => ({ default: m.DriverWorkspace }))
+);
+const StudentWorkspace = lazy(() =>
+  loaders.StudentWorkspace().then((m) => ({ default: m.StudentWorkspace }))
+);
+const OnboardingModal = lazy(() =>
+  loaders.OnboardingModal().then((m) => ({ default: m.OnboardingModal }))
+);
+const AboutPage = lazy(() =>
+  loaders.AboutPage().then((m) => ({ default: m.AboutPage }))
+);
+const BlogPage = lazy(() =>
+  loaders.BlogPage().then((m) => ({ default: m.BlogPage }))
+);
+const ContactPage = lazy(() =>
+  loaders.ContactPage().then((m) => ({ default: m.ContactPage }))
+);
+const ServicesPage = lazy(() =>
+  loaders.ServicesPage().then((m) => ({ default: m.ServicesPage }))
+);
+
+// Keeps the page height stable while a route chunk streams in (no layout jump).
+const RouteFallback: React.FC = () => (
+  <div className="min-h-[60vh]" aria-busy="true" aria-live="polite" />
+);
+
+// After the homepage has loaded and the browser is idle, quietly fetch the
+// chunks a visitor is most likely to open next so navigation feels instant.
+function usePrefetchLikelyRoutes(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return;
+    const conn = (
+      navigator as Navigator & {
+        connection?: { saveData?: boolean; effectiveType?: string };
+      }
+    ).connection;
+    if (conn?.saveData || /(^|-)2g$/.test(conn?.effectiveType || '')) return;
+
+    const run = () => {
+      void loaders.ServicesPage();
+      void loaders.StudentWorkspace();
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (w.requestIdleCallback) {
+      const id = w.requestIdleCallback(run, { timeout: 6000 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const t = window.setTimeout(run, 4000);
+    return () => window.clearTimeout(t);
+  }, [enabled]);
+}
 
 function MainShell() {
   const {
@@ -47,6 +117,7 @@ function MainShell() {
   } = useApp();
 
   const { route, navigate } = useSiteRouter();
+  usePrefetchLikelyRoutes(route.page === 'home');
   const [signingIn, setSigningIn] = useState(false);
   const [showOnboardingOverride, setShowOnboardingOverride] = useState(false);
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
@@ -283,17 +354,23 @@ function MainShell() {
           </div>
 
           <main className="flex-1">
-            {workspace === 'student' && <StudentWorkspace />}
-            {workspace === 'driver' && <DriverWorkspace />}
-            {workspace === 'admin' && isAdmin && <AdminWorkspace />}
+            <Suspense fallback={<RouteFallback />}>
+              {workspace === 'student' && <StudentWorkspace />}
+              {workspace === 'driver' && <DriverWorkspace />}
+              {workspace === 'admin' && isAdmin && <AdminWorkspace />}
+            </Suspense>
           </main>
 
           {profile && !profile.onboardingCompleted ? (
-            <OnboardingModal />
+            <Suspense fallback={null}>
+              <OnboardingModal />
+            </Suspense>
           ) : showOnboardingOverride ? (
-            <OnboardingModal
-              onClose={() => setShowOnboardingOverride(false)}
-            />
+            <Suspense fallback={null}>
+              <OnboardingModal
+                onClose={() => setShowOnboardingOverride(false)}
+              />
+            </Suspense>
           ) : (
             <GoogleLocationPortalGate />
           )}
@@ -310,71 +387,73 @@ function MainShell() {
           />
 
           <main className="flex-1">
-            {route.page === 'home' && (
-              <HomePage
-                onNavigate={navigate}
-                isSignedIn={Boolean(firebaseUser)}
-                onSignIn={handleSignIn}
-                signingIn={signingIn}
-              />
-            )}
-            {route.page === 'services' && (
-              <ServicesPage
-                onNavigate={navigate}
-                isSignedIn={Boolean(firebaseUser)}
-                onSignIn={handleSignIn}
-              />
-            )}
-            {route.page === 'about' && (
-              <AboutPage
-                onNavigate={navigate}
-                isSignedIn={Boolean(firebaseUser)}
-                onSignIn={handleSignIn}
-              />
-            )}
-            {route.page === 'blog' && (
-              <BlogPage
-                posts={blogPosts}
-                onPostsUpdated={setBlogPosts}
-                slug={route.slug}
-                onNavigate={navigate}
-                isSignedIn={Boolean(firebaseUser)}
-                onSignIn={handleSignIn}
-              />
-            )}
-            {route.page === 'contact' && <ContactPage />}
-            {route.page === 'portal' && !firebaseUser && (
-              <section className="mx-auto max-w-lg px-6 py-24 text-center space-y-5">
-                <p className="text-xs font-medium text-emerald-700">
-                  Student, Driver & Admin Transit Portal
-                </p>
-                <h1 className="text-3xl font-bold text-slate-900">
-                  Sign in with Google to access your transit console
-                </h1>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Book interstate rides, split Naira wallet fares, view offline
-                  boarding PINs, stream live GPS trips, or manage campus fleet
-                  operations.
-                </p>
-                <div className="pt-2 flex justify-center gap-3">
-                  <button
-                    type="button"
-                    onClick={handleSignIn}
-                    disabled={signingIn}
-                    className="rounded-lg bg-emerald-600 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
-                  >
-                    {signingIn ? 'Connecting...' : 'Continue with Google'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate({ page: 'home' })}
-                    className="rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
-                  >
-                    Back to Website
-                  </button>
-                </div>
-              </section>
-            )}
+            <Suspense fallback={<RouteFallback />}>
+              {route.page === 'home' && (
+                <HomePage
+                  onNavigate={navigate}
+                  isSignedIn={Boolean(firebaseUser)}
+                  onSignIn={handleSignIn}
+                  signingIn={signingIn}
+                />
+              )}
+              {route.page === 'services' && (
+                <ServicesPage
+                  onNavigate={navigate}
+                  isSignedIn={Boolean(firebaseUser)}
+                  onSignIn={handleSignIn}
+                />
+              )}
+              {route.page === 'about' && (
+                <AboutPage
+                  onNavigate={navigate}
+                  isSignedIn={Boolean(firebaseUser)}
+                  onSignIn={handleSignIn}
+                />
+              )}
+              {route.page === 'blog' && (
+                <BlogPage
+                  posts={blogPosts}
+                  onPostsUpdated={setBlogPosts}
+                  slug={route.slug}
+                  onNavigate={navigate}
+                  isSignedIn={Boolean(firebaseUser)}
+                  onSignIn={handleSignIn}
+                />
+              )}
+              {route.page === 'contact' && <ContactPage />}
+              {route.page === 'portal' && !firebaseUser && (
+                <section className="mx-auto max-w-lg px-6 py-24 text-center space-y-5">
+                  <p className="text-xs font-medium text-emerald-700">
+                    Student, Driver & Admin Transit Portal
+                  </p>
+                  <h1 className="text-3xl font-bold text-slate-900">
+                    Sign in with Google to access your transit console
+                  </h1>
+                  <p className="text-sm text-slate-600 leading-relaxed">
+                    Book interstate rides, split Naira wallet fares, view offline
+                    boarding PINs, stream live GPS trips, or manage campus fleet
+                    operations.
+                  </p>
+                  <div className="pt-2 flex justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={handleSignIn}
+                      disabled={signingIn}
+                      className="rounded-lg bg-emerald-600 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                    >
+                      {signingIn ? 'Connecting...' : 'Continue with Google'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate({ page: 'home' })}
+                      className="rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Back to Website
+                    </button>
+                  </div>
+                </section>
+              )}
+            </Suspense>
           </main>
 
           <SiteFooter

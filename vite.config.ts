@@ -109,6 +109,22 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      // Stable vendor chunks cache across deploys; app code changes don't
+      // invalidate Firebase / Three.js / React downloads.
+      chunkSizeWarningLimit: 900,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: 'vendor-three', test: /node_modules[\\/]three[\\/]/, priority: 30 },
+              { name: 'vendor-firebase', test: /node_modules[\\/](@firebase|firebase)[\\/]/, priority: 20 },
+              { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 10 },
+            ],
+          },
+        },
+      },
+    },
     optimizeDeps: {
       include: [
         'react',

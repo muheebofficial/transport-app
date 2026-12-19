@@ -374,6 +374,8 @@ export const StudentWorkspace: React.FC = () => {
                         src={meta.image}
                         alt={meta.label}
                         referrerPolicy="no-referrer"
+                        loading="lazy"
+                        decoding="async"
                         className="h-14 w-20 rounded-lg object-cover shrink-0 bg-slate-200"
                       />
                       <div className="min-w-0 flex-1">
